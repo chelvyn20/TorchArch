@@ -1,4 +1,4 @@
-# TorchArch
+# <img src="TorchArch.svg" width="38" height="38" alt="TorchArch icon"> TorchArch
 
 TorchArch is a lightweight, browser-based architecture design environment for exploring and editing PyTorch networks visually.
 
