@@ -3276,7 +3276,7 @@ const NN = (() => {
       after.set(id, k); clusterOf.set(id, 'f' + k);
     }
     const keys = ['f-1']; sortedGroups.forEach((_, i) => keys.push('g' + i, 'f' + i));
-    const LAYER = 74, GAP_X = 26, COL_GAP = 70, BASE = 600;
+    const LAYER = 108, GAP_X = 44, COL_GAP = 90, BASE = 800;
     let cx = 60;
     for (const key of keys) {
       const ids = order.filter(id => clusterOf.get(id) === key);

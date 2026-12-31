@@ -1,6 +1,6 @@
 <meta charset="utf-8">
-<meta name="author" content="Jesse Roberts"><meta name="description" content="TorchArch V1.4, an MIT-licensed architecture design tool based on Torch Canvas.">
-<!-- Original Torch Canvas source: https://github.com/JesseTNRoberts/torch-canvas . Fork changes: bounded hierarchy preview and separate local storage. 
+<meta name="author" content="Jesse Roberts"><meta name="description" content="TorchArch V1.5, an MIT-licensed architecture design tool based on Torch Canvas.">
+<!-- Original Torch Canvas source: https://github.com/JesseTNRoberts/torch-canvas . Fork changes: bounded hierarchy preview and separate local storage.
 MIT License
 
 Copyright (c) 2026 Jesse Roberts
@@ -24,7 +24,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -->
-<title>TorchArch V1.4</title>
+<title>TorchArch V1.5</title>
 <!-- For AI agents: open a model with a link (#code=<URL-encoded PyTorch>, #zip=, #url=) or drive the page with window.torchCanvas. See llms.txt and docs/agents.md next to this page. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiByeD0iMyIgZmlsbD0iIzE4MUMyNCIvPjxwYXRoIGQ9Ik02IDRINVE0IDQgNCA1VjEwTTEwIDRIMTFRMTIgNCAxMiA1VjEwIiBmaWxsPSJub25lIiBzdHJva2U9IiNGMUY1RjkiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InNxdWFyZSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjxyZWN0IHg9IjYiIHk9IjIiIHdpZHRoPSI0IiBoZWlnaHQ9IjQiIHJ4PSIwLjUiIGZpbGw9IiNFODVEM0YiLz48cmVjdCB4PSIyIiB5PSIxMCIgd2lkdGg9IjQiIGhlaWdodD0iNCIgcng9IjAuNSIgZmlsbD0iI0YxRjVGOSIvPjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjQiIGhlaWdodD0iNCIgcng9IjAuNSIgZmlsbD0iI0YxRjVGOSIvPjwvc3ZnPg==">
 <meta name="viewport-fit-sides" content="cover">
@@ -3896,7 +3896,7 @@ const NN = (() => {
       after.set(id, k); clusterOf.set(id, 'f' + k);
     }
     const keys = ['f-1']; sortedGroups.forEach((_, i) => keys.push('g' + i, 'f' + i));
-    const LAYER = 74, GAP_X = 26, COL_GAP = 70, BASE = 600;
+    const LAYER = 108, GAP_X = 44, COL_GAP = 90, BASE = 800;
     let cx = 60;
     for (const key of keys) {
       const ids = order.filter(id => clusterOf.get(id) === key);
@@ -7090,7 +7090,8 @@ function baseRoute(e) {
 // clear lane beside the boxes in the way, and connections from different layers that end up along the same line
 // are spread a few pixels apart (connections from the same layer stay together, like a bus).
 let routeCache = null;
-const routeSig = () => S.g.nodes.map(n => n.id + ':' + n.x + ',' + n.y).join(';') + '|' + S.g.edges.map(e => e.id + e.from + e.to + e.port + (e.out || '') + (e.route ? 'r' : '')).join(';');
+const quickRoute = () => S.drag?.moved === true && ['move','splitmove','edge','tie'].includes(S.drag.kind);
+const routeSig = () => (quickRoute()?'drag|':'settled|') + S.g.nodes.map(n => n.id + ':' + n.x + ',' + n.y).join(';') + '|' + S.g.edges.map(e => e.id + e.from + e.to + e.port + (e.out || '') + (e.route ? JSON.stringify(e.route) : '')).join(';');
 function autoRoute(e) {
   const sig = renderFrame && renderFrame.graph===S.g
     ? (renderFrame.routeSig ??= routeSig()) : routeSig();
@@ -7098,20 +7099,246 @@ function autoRoute(e) {
   const r = routeCache.map.get(e.id);
   return r ? finish(r.map(p => p.slice()), e) : baseRoute(e);
 }
-function routeAll() {
-  const boxes = S.g.nodes.map(n => ({ id: n.id, b: box(n) }));
-  for (const n of S.g.nodes) if (splitOf(n)) boxes.push({ id: n.id, b: box(splitTab(n)) });
-  const hits = (P, e) => { const d = drawFrom(e).id; let c = 0; for (let i = 1; i < P.length; i++) for (const { id, b } of boxes) if (id !== e.from && id !== d && id !== e.to && segHitsBox(P[i - 1], P[i], b)) c++; return c; };
-  const map = new Map();
-  for (const e of S.g.edges) {
-    const r = baseRoute(e); if (!r) continue;
-    let P = r.pts;
-    if (hits(P, e)) P = detour(e, P, boxes, hits) || P;
-    map.set(e.id, P);
+// V1.5: global deterministic edge routing, distinct wire separation first.
+// These are visual paths only: the graph's logical endpoints and ports never change.
+function cleanRoute(points) {
+  const out=[];
+  for(const p of points){if(!p||!Number.isFinite(p[0])||!Number.isFinite(p[1]))return null;
+    const q=p.slice();const a=out[out.length-1];
+    if(a && Math.hypot(q[0]-a[0],q[1]-a[1])<.5)continue;
+    if(a&&Math.abs(a[0]-q[0])>.5&&Math.abs(a[1]-q[1])>.5)return null;
+    const z=out[out.length-2];
+    if(z&&a&&((Math.abs(z[0]-a[0])<.5&&Math.abs(a[0]-q[0])<.5&&(a[1]-z[1])*(q[1]-a[1])>0)||(Math.abs(z[1]-a[1])<.5&&Math.abs(a[1]-q[1])<.5&&(a[0]-z[0])*(q[0]-a[0])>0)))out.pop();
+    out.push(q);
+  } return out.length>1?out:null;
+}
+function wireSegments(P){
+  const s=[];for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i],v=Math.abs(a[0]-b[0])<.5;
+    if(Math.hypot(a[0]-b[0],a[1]-b[1])<.5)continue;
+    s.push({v,at:v?a[0]:a[1],lo:Math.min(v?a[1]:a[0],v?b[1]:b[0]),hi:Math.max(v?a[1]:a[0],v?b[1]:b[0]),i});
+  }return s;
+}
+let wireGeometryCache=new WeakMap();
+function wireGeometry(P){
+  let g=wireGeometryCache.get(P);if(g)return g;
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const p of P){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1]);}
+  g={x0,y0,x1,y1,s:wireSegments(P)};wireGeometryCache.set(P,g);return g;
+}
+function wirePairCost(P,Q){
+  let overlap=0,near=0,cross=0,portCross=0;
+  const p=wireGeometry(P),q=wireGeometry(Q);
+  if(p.x1+7<q.x0||q.x1+7<p.x0||p.y1+7<q.y0||q.y1+7<p.y0)return [0,0,0,0];
+  for(const a of p.s)for(const b of q.s){
+    if(a.v===b.v){const len=Math.min(a.hi,b.hi)-Math.max(a.lo,b.lo),d=Math.abs(a.at-b.at);
+      if(len>.5){if(d<.5)overlap+=len;else if(d<7)near+=len*(7-d)/7;}
+    }else{const h=a.v?b:a,v=a.v?a:b;
+      if(v.at>h.lo+.5&&v.at<h.hi-.5&&h.at>v.lo+.5&&h.at<v.hi-.5){
+        cross++;const x=v.at,y=h.at,nearPort=(R,k)=>Math.min(Math.abs(R[0][0]-x)+Math.abs(R[0][1]-y),Math.abs(R[R.length-1][0]-x)+Math.abs(R[R.length-1][1]-y))<PORT_APPROACH;
+        if(nearPort(P)||nearPort(Q))portCross++;
+      }
+      else if(v.at>=h.lo-.5&&v.at<=h.hi+.5&&h.at>=v.lo-.5&&h.at<=v.hi+.5&&((v.at>h.lo+.5&&v.at<h.hi-.5)||(h.at>v.lo+.5&&h.at<v.hi-.5)))cross+=.5;
+    }
+  }return [overlap,cross,near,portCross];
+}
+const NODE_CLEARANCE = 11, PORT_APPROACH = 26; // invisible node padding and straight port approach
+function alignedStackRoutes(boxes,hits,halo){
+  if(S.g.nodes.length<3||S.g.nodes.length>64||S.g.edges.some(e=>e.route))return null;
+  const nodes=S.g.nodes.slice().sort((a,b)=>b.y-a.y||String(a.id).localeCompare(String(b.id)));
+  if(nodes.some(n=>NN.isCircle(n)||splitOf(n)||nOutOf(n)>1||Math.abs(n.x-nodes[0].x)>2))return null;
+  const rank=new Map(nodes.map((n,i)=>[n.id,i]));
+  if(nodes.some((n,i)=>i&&nodes[i-1].y-n.y<30))return null;
+  const all=S.g.edges.map(e=>({e,a:rank.get(e.from),b:rank.get(e.to),side:0,depth:0}));
+  if(all.some(x=>x.a===undefined||x.b===undefined||x.b<=x.a||(x.e.out||0)!==0))return null;
+  const direct=all.filter(x=>x.b===x.a+1),skip=all.filter(x=>x.b>x.a+1);
+  if(new Set(direct.map(x=>x.a)).size!==direct.length||!skip.length)return null;
+  const inter=(a,b)=>(a.a<b.a&&b.a<a.b&&a.b<b.b)||(b.a<a.a&&a.a<b.b&&b.b<a.b);
+  const overlap=(a,b)=>Math.max(a.a,b.a)<Math.min(a.b,b.b);
+  skip.sort((u,v)=>u.a-v.a||v.b-u.b||String(u.e.id).localeCompare(String(v.e.id)));
+  const n=skip.length;
+  const score=bits=>{let crossings=0,l=0,r=0;for(let i=0;i<n;i++){if(bits[i])r++;else l++;for(let j=0;j<i;j++)if(bits[i]===bits[j]&&inter(skip[i],skip[j]))crossings++;}
+    return crossings*100000+Math.abs(l-r)*10+r;};
+  let best=null,bc=Infinity;
+  if(n<=12){for(let m=0;m<2**n;m++){const bits=skip.map((_,i)=>(m>>i)&1),c=score(bits);if(c<bc){best=bits;bc=c;}}}
+  else{best=[];for(let i=0;i<n;i++){const l=best.reduce((z,k,j)=>z+(k===0&&inter(skip[i],skip[j])?1:0),0),r=best.reduce((z,k,j)=>z+(k===1&&inter(skip[i],skip[j])?1:0),0);best.push(l===r?(i%2):+(r<l));}}
+  skip.forEach((x,i)=>x.side=best[i]?1:-1);
+  const maxLeft=Math.min(...boxes.map(x=>x.b.x)),maxRight=Math.max(...boxes.map(x=>x.b.x+x.b.w));
+  for(const side of [-1,1]){
+    const arr=skip.filter(x=>x.side===side).sort((a,b)=>(a.b-a.a)-(b.b-b.a)||a.a-b.a||a.b-b.b);
+    const placed=[];
+    for(const x of arr){let d=1;for(const y of placed)if(x.a<=y.a&&x.b>=y.b&&overlap(x,y))d=Math.max(d,y.depth+1);
+      while(placed.some(y=>y.depth===d&&overlap(x,y)))d++;
+      x.depth=d;placed.push(x);x.lane=side<0?maxLeft-NODE_CLEARANCE-14-(d-1)*18:maxRight+NODE_CLEARANCE+14+(d-1)*18;
+    }
   }
-  spreadLanes(map);
+  const cx=nodes[0].x,ports=(x,i,source)=>{
+    const node=nodes[i],siblings=skip.filter(y=>y.side===x.side&&(source?y.a===i:y.b===i)).sort((a,b)=>a.depth-b.depth||a.a-b.a||a.b-b.b||String(a.e.id).localeCompare(String(b.e.id)));
+    const k=siblings.indexOf(x),step=Math.min(24,(box(node).w/2-9)/(siblings.length+1)),off=(k+1)*step;
+    return {x:node.x+x.side*off,extra:(siblings.length-1-k)*8};
+  };
+  const routes=new Map();
+  for(const x of direct){const a=box(nodes[x.a]),b=box(nodes[x.b]);routes.set(x.e.id,[[cx,a.y],[cx,b.y+b.h]]);}
+  for(const x of skip){const a=box(nodes[x.a]),b=box(nodes[x.b]),sp=ports(x,x.a,true),tp=ports(x,x.b,false);
+    const A=[sp.x,a.y],B=[tp.x,b.y+b.h],ay=A[1]-PORT_APPROACH-sp.extra,by=B[1]+PORT_APPROACH+tp.extra;
+    if(ay<=by)return null;const P=cleanRoute([A,[A[0],ay],[x.lane,ay],[x.lane,by],[B[0],by],B]);if(!P)return null;routes.set(x.e.id,P);
+  }
+  if(all.some(x=>!routes.has(x.e.id)||hits(routes.get(x.e.id),x.e)||halo(routes.get(x.e.id),x.e)))return null;
+  // Only adopt this specialized short lane arrangement if the entire graph's routes are conflict-free.
+  for(let i=0;i<all.length;i++)for(let j=0;j<i;j++){const m=wirePairCost(routes.get(all[i].e.id),routes.get(all[j].e.id));if(m[0]>.5||m[1]>0)return null;}
+  return routes;
+}
+
+function routeAll() {
+  wireGeometryCache=new WeakMap();
+  const boxes=S.g.nodes.map(n=>({id:n.id,b:box(n)}));
+  for(const n of S.g.nodes)if(splitOf(n))boxes.push({id:n.id,b:box(splitTab(n))});
+  const collisions=(P,e,padding=0)=>{
+    const d=drawFrom(e)?.id;let c=0;
+    for(let i=1;i<P.length;i++)for(const {id,b} of boxes){
+      if((id===e.from||id===d)&&i===1)continue;
+      if(id===e.to&&i===P.length-1)continue;
+      const q={x:b.x-padding,y:b.y-padding,w:b.w+2*padding,h:b.h+2*padding};
+      if(segHitsBox(P[i-1],P[i],q,.05))c++;
+    }return c;
+  };
+  const hits=(P,e)=>collisions(P,e,0),halo=(P,e)=>collisions(P,e,NODE_CLEARANCE);
+  if(!quickRoute()){const stacked=alignedStackRoutes(boxes,hits,halo);if(stacked)return stacked;}
+
+  const map=new Map(),baseMap=new Map(),fixed=new Set();
+  // Reserve visual arrowhead positions away from the starts of other edges on the same box face.
+  // Do not change model ports, source output semantics, or manually routed edges.
+  const raw=new Map();for(const e of S.g.edges){const r=baseRoute(e),p=r&&cleanRoute(r.pts);if(p)raw.set(e.id,p);}
+  const starts=new Map(),ends=new Map(),PORT_GAP=12;
+  function faceOf(n,p){if(!n||NN.isCircle(n)||splitOf(n))return null;const b=box(n),sides=[[Math.abs(p[1]-b.y),'T',0,b.x+10,b.x+b.w-10],[Math.abs(p[1]-b.y-b.h),'B',0,b.x+10,b.x+b.w-10],[Math.abs(p[0]-b.x),'L',1,b.y+10,b.y+b.h-10],[Math.abs(p[0]-b.x-b.w),'R',1,b.y+10,b.y+b.h-10]].sort((a,b)=>a[0]-b[0]);const f=sides[0];return f[0]<.6?{key:n.id+'|'+f[1],k:f[2],lo:f[3],hi:f[4]}:null;}
+  for(const e of S.g.edges){const P=raw.get(e.id);if(!P)continue;const a=faceOf(drawFrom(e),P[0]),b=faceOf(byId(e.to),P.at(-1));if(a){if(!starts.has(a.key))starts.set(a.key,[]);starts.get(a.key).push(P[0][a.k]);}if(b){if(!ends.has(b.key))ends.set(b.key,[]);ends.get(b.key).push({e,face:b,x:P.at(-1)[b.k]});}}
+  const endpointDist=(P,Q)=>Math.hypot(P[0]-Q[0],P[1]-Q[1]);
+  function reanchor(P,B,k,e){const R=P.map(p=>p.slice()),last=R.length-1,old=P[last],prev=P[last-1],delta=B[k]-old[k];const candidates=[];
+    if(R.length>2){R[last]=B;R[last-1][k]+=delta;const q=cleanRoute(R);if(q)candidates.push(q);}
+    const A=P[0],first=P[1],ds=[Math.sign(first[0]-A[0]),Math.sign(first[1]-A[1])],dt=[Math.sign(old[0]-prev[0]),Math.sign(old[1]-prev[1])];const a=[A[0]+ds[0]*14,A[1]+ds[1]*14],z=[B[0]-dt[0]*PORT_APPROACH,B[1]-dt[1]*PORT_APPROACH];
+    for(const q of [cleanRoute([A,a,[a[0],z[1]],z,B]),cleanRoute([A,a,[z[0],a[1]],z,B])])if(q)candidates.push(q);
+    const dir=(a,b)=>[Math.sign(b[0]-a[0]),Math.sign(b[1]-a[1])].join(',');
+    const length=q=>q.slice(1).reduce((sum,p,i)=>sum+endpointDist(p,q[i]),0);
+    const valid=candidates.filter(q=>dir(q[0],q[1])===ds.join(',')&&dir(q.at(-2),q.at(-1))===dt.join(',')&&(!q.slice(1).some((p,i)=>endpointDist(p,q[i])<.5)));
+    valid.sort((a,b)=>hits(a,e)-hits(b,e)||halo(a,e)-halo(b,e)||(a.length>2&&endpointDist(a.at(-1),a.at(-2))<PORT_APPROACH?1:0)-(b.length>2&&endpointDist(b.at(-1),b.at(-2))<PORT_APPROACH?1:0)||length(a)-length(b));return valid[0]||null;
+  }
+  for(const [key,list] of ends){const outgoing=starts.get(key)||[];if(!outgoing.length)continue;
+    const occupied=list.map(x=>[x.e.id,x.x]);
+    for(const item of list){if(item.e.route||outgoing.every(x=>Math.abs(x-item.x)>=PORT_GAP))continue;
+      const {e,face}=item,P=raw.get(e.id),choices=[];for(let d=PORT_GAP;d<=Math.ceil(face.hi-face.lo)+PORT_GAP;d+=PORT_GAP)for(const sign of [-1,1]){const x=item.x+sign*d;if(x<face.lo||x>face.hi||outgoing.some(u=>Math.abs(u-x)<PORT_GAP)||occupied.some(([id,u])=>id!==e.id&&Math.abs(u-x)<PORT_GAP))continue;const B=P.at(-1).slice();B[face.k]=x;const q=reanchor(P,B,face.k,e);if(q)choices.push({x,q});}
+      const length=q=>q.slice(1).reduce((sum,p,i)=>sum+endpointDist(p,q[i]),0);choices.sort((a,b)=>hits(a.q,e)-hits(b.q,e)||halo(a.q,e)-halo(b.q,e)||length(a.q)-length(b.q)||Math.abs(a.x-item.x)-Math.abs(b.x-item.x)||a.x-b.x);
+      if(choices.length){const c=choices[0];raw.set(e.id,c.q);occupied.find(x=>x[0]===e.id)[1]=c.x;}
+    }
+  }
+  for(const e of S.g.edges){let P=raw.get(e.id);if(!P)continue;
+    baseMap.set(e.id,P.map(p=>p.slice()));
+    if(e.route&&Array.isArray(e.route.pts)&&e.route.pts.length){
+      const A=P[0],B=P[P.length-1],mid=e.route.pts.map(p=>[p[0],p[1]]);
+      if(e.route.o0==='v')mid[0][0]=A[0];else mid[0][1]=A[1];
+      const last=mid[mid.length-1];if(e.route.o1==='v')last[0]=B[0];else last[1]=B[1];
+      P=cleanRoute([A,...mid,B])||P;fixed.add(e.id);
+    }
+    else if(halo(P,e)){const q=cleanRoute(detour(e,P,boxes,halo)||P)||P;if(hits(q,e)<=hits(P,e)&&halo(q,e)<=halo(P,e))P=q;}
+    map.set(e.id,P);
+  }
+  // Original lane separation is a candidate, not an unconditional move through boxes.
+  const legacy=new Map([...map].map(([id,p])=>[id,p.map(q=>q.slice())]));spreadLanes(legacy);
+  for(const [id,p] of legacy){const e=S.g.edges.find(x=>x.id===id),q=cleanRoute(p);if(e&&!fixed.has(id)&&q&&hits(q,e)<=hits(map.get(id),e)&&halo(q,e)<=halo(map.get(id),e))map.set(id,q);}
+  if(quickRoute()){for(const id of fixed)map.set(id,baseMap.get(id));return map;}
+  const edges=S.g.edges.filter(e=>baseMap.has(e.id)&&!fixed.has(e.id));
+  const hitCache=new WeakMap();
+  const wireScore=(P,e,limit)=>{
+    let h=hitCache.get(P);if(!h){h=[hits(P,e),halo(P,e)];hitCache.set(P,h);}const [nh,ch]=h;
+    const tail=P.length<=2?0:Math.max(0,PORT_APPROACH-Math.hypot(P[P.length-1][0]-P[P.length-2][0],P[P.length-1][1]-P[P.length-2][1]));
+    if(limit&&(nh>limit[0]||(nh===limit[0]&&(ch>limit[1]||(ch===limit[1]&&tail>limit[2])))))return [nh,ch,tail,Infinity,Infinity,Infinity,Infinity,Infinity];
+    let o=0,c=0,n=0,pc=0,L=0;
+    for(const [id,Q] of map)if(id!==e.id){const k=wirePairCost(P,Q);o+=k[0];c+=k[1];n+=k[2];pc+=k[3];
+      if(limit&&nh===limit[0]&&ch===limit[1]&&tail===limit[2]&&(pc>limit[3]||(pc===limit[3]&&Math.round(o*100)/100>limit[4])))return [nh,ch,tail,pc,Math.round(o*100)/100,c,n,Infinity];
+    }
+    for(let i=1;i<P.length;i++)L+=Math.abs(P[i][0]-P[i-1][0])+Math.abs(P[i][1]-P[i-1][1]);
+    return [nh,ch,tail,pc,Math.round(o*100)/100,c,Math.round(n*100)/100,L+Math.max(0,P.length-2)*12];
+  };
+  const better=(a,b)=>a.some((x,i)=>x<b[i]-1e-6&&a.slice(0,i).every((z,k)=>Math.abs(z-b[k])<1e-6));
+  const candidates=(e)=>{
+    const base=baseMap.get(e.id),A=base[0],B=base[base.length-1],a1=base[1],b1=base[base.length-2];
+    const ds=[Math.sign(a1[0]-A[0]),Math.sign(a1[1]-A[1])],dt=[Math.sign(B[0]-b1[0]),Math.sign(B[1]-b1[1])];
+    const C=[base,map.get(e.id)],max=edges.length>130?24:64;
+    // Explicit, deterministic lanes on both sides, around obstacle extents and around the middle.
+    const mx=(A[0]+B[0])/2,my=(A[1]+B[1])/2;
+    const X=[mx,A[0]-20,A[0]+20,B[0]-20,B[0]+20,mx-30,mx+30,mx-60,mx+60];
+    const Y=[my,A[1]-20,A[1]+20,B[1]-20,B[1]+20,my-30,my+30,my-60,my+60];
+    const nearBoxes=boxes.filter(({b})=>b.x<=Math.max(A[0],B[0])+100&&b.x+b.w>=Math.min(A[0],B[0])-100&&b.y<=Math.max(A[1],B[1])+100&&b.y+b.h>=Math.min(A[1],B[1])-100);
+    for(const {b} of nearBoxes){X.push(b.x-NODE_CLEARANCE-7,b.x+b.w+NODE_CLEARANCE+7);Y.push(b.y-NODE_CLEARANCE-7,b.y+b.h+NODE_CLEARANCE+7);}
+    function lanes(L,m){return [...new Set(L.map(x=>Math.round(x*10)/10))].sort((a,b)=>Math.abs(a-m)-Math.abs(b-m)||a-b).slice(0,edges.length>130?6:13);}
+    const xs=lanes(X,mx),ys=lanes(Y,my),seen=new Set(C.map(p=>JSON.stringify(p)));
+    const add=P=>{const q=cleanRoute(P);if(!q||q.length<2||C.length>=max)return;
+      const first=q[1],last=q[q.length-2],d0=[Math.sign(first[0]-A[0]),Math.sign(first[1]-A[1])],d1=[Math.sign(B[0]-last[0]),Math.sign(B[1]-last[1])];
+      if(d0[0]!==ds[0]||d0[1]!==ds[1]||d1[0]!==dt[0]||d1[1]!==dt[1])return;
+      const key=JSON.stringify(q);if(!seen.has(key)){seen.add(key);C.push(q);}
+    };
+    // Extend the final lead on an existing good lane, without a new detour.
+    for(const seed of [base,map.get(e.id)])if(seed&&seed.length>=4){
+      for(const terminal of [26,32,40]){const P=seed.map(p=>p.slice()),last=P.length-1;
+        const z=[B[0]-dt[0]*terminal,B[1]-dt[1]*terminal];P[last-1]=z;
+        // Move only the penultimate horizontal/vertical lane to keep the existing topology orthogonal.
+        if(dt[0])P[last-2][0]=z[0];else P[last-2][1]=z[1];add(P);
+        if(P.length>=5){const R=P.map(p=>p.slice()),a=[A[0]+ds[0]*18,A[1]+ds[1]*18];R[1]=a;if(ds[0])R[2][0]=a[0];else R[2][1]=a[1];add(R);}
+      }
+    }
+    for(const [step,terminal] of [[14,28],[10,36],[20,28],[14,44],[28,28],[10,14]]){const a=[A[0]+ds[0]*step,A[1]+ds[1]*step],z=[B[0]-dt[0]*terminal,B[1]-dt[1]*terminal];
+      add([A,a,[a[0],z[1]],z,B]);add([A,a,[z[0],a[1]],z,B]);
+      for(const x of xs)add([A,a,[x,a[1]],[x,z[1]],z,B]);
+      for(const y of ys)add([A,a,[a[0],y],[z[0],y],z,B]);
+    }
+    return C.filter(Boolean);
+  };
+  // Reroute longest/conflicted wires first; second pass lets earlier wires improve again.
+  const order=edges.slice().sort((a,b)=>{const A=baseMap.get(a.id),B=baseMap.get(b.id);return B.reduce((z,p,i)=>i?z+Math.hypot(p[0]-B[i-1][0],p[1]-B[i-1][1]):0,0)-A.reduce((z,p,i)=>i?z+Math.hypot(p[0]-A[i-1][0],p[1]-A[i-1][1]):0,0)||String(a.id).localeCompare(String(b.id));});
+  const pools=new Map(order.map(e=>[e.id,candidates(e)]));
+  for(let pass=0;pass<(order.length>130?1:2);pass++)for(const e of (pass?order.slice().reverse():order)){
+    let best=map.get(e.id),sc=wireScore(best,e);
+    for(const q of pools.get(e.id)){const c=wireScore(q,e,sc);if(better(c,sc)){best=q;sc=c;}}
+    map.set(e.id,best);
+  }
+  // Settled lane separation: shift an internal segment only when the entire resulting route is safe.
+  // Node/arrow clearance stays strict. Never increase near-port crossings; avoid trading one knot for many.
+  const laneGap=8;
+  function laneCost(P,e){
+    let overlap=0,near=0,cross=0,port=0;
+    for(const [id,Q] of map)if(id!==e.id){const q=wirePairCost(P,Q);overlap+=q[0];cross+=q[1];near+=q[2];port+=q[3];}
+    return {overlap,near,cross,port};
+  }
+  const acceptable=(P,e,old,oldCost)=>{
+    if(hits(P,e)>hits(old,e)||halo(P,e)>halo(old,e))return null;
+    if(P.length>2&&Math.hypot(P.at(-1)[0]-P.at(-2)[0],P.at(-1)[1]-P.at(-2)[1])<PORT_APPROACH)return null;
+    const dir=(A,B)=>[Math.sign(B[0]-A[0]),Math.sign(B[1]-A[1])].join(',');
+    if(dir(P[0],P[1])!==dir(old[0],old[1])||dir(P.at(-2),P.at(-1))!==dir(old.at(-2),old.at(-1)))return null;
+    const q=laneCost(P,e);
+    if(q.port>oldCost.port||q.cross>oldCost.cross+1)return null;
+    if(q.overlap>oldCost.overlap+.01||(Math.abs(q.overlap-oldCost.overlap)<.01&&q.near>=oldCost.near-.01))return null;
+    return q;
+  };
+  for(let pass=0;pass<2;pass++)for(const e of (pass?order.slice().reverse():order)){
+    const P=map.get(e.id);if(!P||P.length<4)continue;
+    const before=laneCost(P,e);if(before.overlap<=.01&&before.near<=.01)continue;
+    let best=P,bc=before;
+    for(let i=2;i<P.length-1;i++){
+      const a=P[i-1],b=P[i],v=Math.abs(a[0]-b[0])<.5,k=v?0:1;
+      const lo=Math.min(a[1-k],b[1-k]),hi=Math.max(a[1-k],b[1-k]);
+      let crowded=false;for(const [id,Q] of map){if(id===e.id)continue;for(const q of wireGeometry(Q).s){if(q.v===v&&Math.abs(q.at-a[k])<laneGap&&Math.min(hi,q.hi)-Math.max(lo,q.lo)>.5){crowded=true;break;}}if(crowded)break;}
+      if(!crowded)continue;
+      for(const shift of [-8,8,-16,16,-24,24,-32,32]){
+        const R=P.map(p=>p.slice());R[i-1][k]+=shift;R[i][k]+=shift;
+        const q=cleanRoute(R);if(!q)continue;const c=acceptable(q,e,P,before);if(!c)continue;
+        if(c.overlap<bc.overlap-.01||(Math.abs(c.overlap-bc.overlap)<.01&&(c.near<bc.near-.01||(Math.abs(c.near-bc.near)<.01&&c.cross<bc.cross)))){best=q;bc=c;}
+      }
+    }
+    map.set(e.id,best);
+  }
+  // Manual routes are rendered by route(), not overwritten by the optimizer.
+  for(const id of fixed)map.set(id,baseMap.get(id));
   return map;
 }
+
 function segHitsBox(a, b, q, pad = 3) {
   const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
   return x1 > q.x + pad && x0 < q.x + q.w - pad && y1 > q.y + pad && y0 < q.y + q.h - pad;
@@ -7183,38 +7410,36 @@ function entrySide(s, t) {
   if (NN.isCircle(t) ? Math.abs(dx) > Math.abs(dy) * 0.6 && Math.abs(dx) > 6 : near) return dx > 0 ? 'L' : 'R';
   return dy < 0 ? 'B' : 'T';
 }
-const HOP = 4.5; // radius of the jump where one connection crosses another without joining it
+const HOP = 6.5; // maximum visual line-jump radius
 function finish(pts, e, hops) {
-  // drop zero-length segments
-  const P = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 0.5);
-  let d = `M${P[0][0]},${P[0][1]}`;
-  // jumps on a horizontal segment, from (px, y) towards x: a half circle over each crossing, as in wiring diagrams
-  const jumps = (px, x, y) => {
-    if (!hops || !hops.length || Math.abs(x - px) < 1) return;
-    const dir = Math.sign(x - px), on = hops.filter(h => Math.abs(h[1] - y) < 0.5 && (h[0] - px) * dir > 0 && (x - h[0]) * dir > 0).sort((a, b) => (a[0] - b[0]) * dir);
-    for (const [hx] of on) d += ` L${hx - dir * HOP},${y} A${HOP},${HOP} 0 0 ${dir > 0 ? 1 : 0} ${hx + dir * HOP},${y}`;
+  const P = pts.filter((p,i)=>i===0||Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1])>.5);
+  let d='M'+P[0][0]+','+P[0][1];
+  const jumpSegment=(a,b)=>{
+    if(!hops?.length)return;
+    const vertical=Math.abs(a[0]-b[0])<.5, horizontal=Math.abs(a[1]-b[1])<.5;
+    if(vertical===horizontal)return;
+    const k=vertical?1:0,other=1-k,dir=Math.sign(b[k]-a[k]);if(!dir)return;
+    const on=hops.filter(h=>(h[3]||'H')===(vertical?'V':'H')&&Math.abs(h[other]-a[other])<.5&&(h[k]-a[k])*dir>0&&(b[k]-h[k])*dir>0).sort((x,y)=>(x[k]-y[k])*dir);
+    for(let i=0;i<on.length;i++){
+      const h=on[i],r=Math.min(h[2]||HOP,Math.abs(h[k]-a[k])-.6,Math.abs(b[k]-h[k])-.6,
+        i?Math.abs(h[k]-on[i-1][k])/2-.4:HOP,i+1<on.length?Math.abs(on[i+1][k]-h[k])/2-.4:HOP);
+      if(r<1.5)continue;const p=[h[0],h[1]],q=[h[0],h[1]];p[k]-=dir*r;q[k]+=dir*r;
+      const sweep=vertical?(dir>0?0:1):(dir>0?1:0);
+      d+=' L'+p[0]+','+p[1]+' A'+r+','+r+' 0 0 '+sweep+' '+q[0]+','+q[1];
+    }
   };
-  let cur = P[0];
-  for (let i = 1; i < P.length; i++) {
-    const [x, y] = P[i];
-    if (i < P.length - 1) {
-      const [px, py] = P[i - 1], [nx, ny] = P[i + 1];
-      const r = Math.min(7, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
-      const ax = x - Math.sign(x - px) * r, ay = y - Math.sign(y - py) * r;
-      const bx = x + Math.sign(nx - x) * r, by = y + Math.sign(ny - y) * r;
-      if (Math.abs(y - py) < 0.5) jumps(cur[0], ax, y);
-      d += ` L${ax},${ay} Q${x},${y} ${bx},${by}`; cur = [bx, by];
-    } else { if (Math.abs(y - P[i - 1][1]) < 0.5) jumps(cur[0], x, y); d += ` L${x},${y}`; }
+  let cur=P[0];
+  for(let i=1;i<P.length;i++){
+    const [x,y]=P[i];
+    if(i<P.length-1){
+      const [px,py]=P[i-1],[nx,ny]=P[i+1],r=Math.min(7,Math.hypot(x-px,y-py)/2,Math.hypot(nx-x,ny-y)/2);
+      const ax=x-Math.sign(x-px)*r,ay=y-Math.sign(y-py)*r,bx=x+Math.sign(nx-x)*r,by=y+Math.sign(ny-y)*r;
+      jumpSegment(cur,[ax,ay]);d+=' L'+ax+','+ay+' Q'+x+','+y+' '+bx+','+by;cur=[bx,by];
+    }else{jumpSegment(cur,[x,y]);d+=' L'+x+','+y;}
   }
-  // label at the longest vertical segment (or longest overall)
-  let best = null, bl = 0;
-  for (let i = 1; i < P.length; i++) {
-    const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-    const vert = Math.abs(P[i][0] - P[i - 1][0]) < 1;
-    const score = L * (vert ? 1.4 : 1) * (i === P.length - 1 ? 1.2 : 1);
-    if (score > bl) { bl = score; best = { a: P[i - 1], b: P[i], vert, L }; }
-  }
-  return { d, label: best, pts: P };
+  let best=null,bl=0;
+  for(let i=1;i<P.length;i++){const L=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]),vert=Math.abs(P[i][0]-P[i-1][0])<1,score=L*(vert?1.4:1)*(i===P.length-1?1.2:1);if(score>bl){bl=score;best={a:P[i-1],b:P[i],vert,L};}}
+  return {d,label:best,pts:P};
 }
 
 // an arrowhead marker in a given colour
@@ -7252,30 +7477,28 @@ function edgeClass(e) {
 // over it (the convention of wiring diagrams for "crossing, not joined"). Connections carrying the same tensor
 // are one wire branching, so they never jump each other; nor do crossings within a corner's curve.
 function crossings(routes) {
-  const H = [], V = [], m = 7 + HOP + 1;
-  for (const e of S.g.edges) {
-    const r = routes.get(e.id); if (!r) continue; const P = r.pts, k = keyOf(e);
-    for (let i = 1; i < P.length; i++) {
-      const a = P[i - 1], b = P[i], end0 = i === 1, end1 = i === P.length - 1;
-      if (Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[0] - b[0]) > 0.5) H.push({ id: e.id, k, y: a[1], lo: Math.min(a[0], b[0]), hi: Math.max(a[0], b[0]) });
-      else if (Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) > 0.5) {
-        // a stretch that ends on a dot can be crossed close to that end; one that ends in a corner can't
-        const top = a[1] < b[1] ? end0 : end1, bot = a[1] < b[1] ? end1 : end0;
-        V.push({ k, x: a[0], lo: Math.min(a[1], b[1]) + (top ? 2 : m - HOP), hi: Math.max(a[1], b[1]) - (bot ? 2 : m - HOP) });
-      }
+  const H=[],V=[];
+  for(const e of S.g.edges){
+    const r=routes.get(e.id);if(!r)continue;const P=r.pts;
+    const corner=i=>i===0||i===P.length-1?1:Math.min(7,Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1])/2,Math.hypot(P[i+1][0]-P[i][0],P[i+1][1]-P[i][1])/2);
+    for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i],horizontal=Math.abs(a[1]-b[1])<.5,vertical=Math.abs(a[0]-b[0])<.5;if(horizontal===vertical)continue;
+      const k=horizontal?0:1, other=1-k,forward=a[k]<b[k],lo=Math.min(a[k],b[k]),hi=Math.max(a[k],b[k]);
+      (horizontal?H:V).push({id:e.id,k:horizontal?'H':'V',at:a[other],lo,hi,clearLo:lo+corner(forward?i-1:i),clearHi:hi-corner(forward?i:i-1)});
     }
   }
-  const out = new Map();
-  for (const h of H) for (const v of V) {
-    if (v.k === h.k || v.x <= h.lo + m || v.x >= h.hi - m || h.y <= v.lo || h.y >= v.hi) continue;
-    const L = out.get(h.id) || []; if (!L.some(p => Math.abs(p[1] - h.y) < 0.5 && Math.abs(p[0] - v.x) < 2 * HOP + 1)) L.push([v.x, h.y]); out.set(h.id, L);
+  const out=new Map();
+  const put=(s,x,y,r)=>{const L=out.get(s.id)||[];if(!L.some(h=>Math.abs(h[0]-x)<.5&&Math.abs(h[1]-y)<.5&&h[3]===s.k))L.push([x,y,r,s.k]);out.set(s.id,L);};
+  for(const h of H)for(const v of V){
+    if(v.id===h.id||v.at<=h.lo+.5||v.at>=h.hi-.5||h.at<=v.lo+.5||h.at>=v.hi-.5)continue;
+    // Shared endpoints are not crossings. Distinct wires get a bridge even if they originate from one tensor.
+    const hr=Math.min(HOP,v.at-h.clearLo-.5,h.clearHi-v.at-.5),vr=Math.min(HOP,h.at-v.clearLo-.5,v.clearHi-h.at-.5);
+    if(hr>=2.5)put(h,v.at,h.at,hr);
+    else if(vr>=1.5)put(v,v.at,h.at,vr);
+    else if(hr>=1.5)put(h,v.at,h.at,hr);
   }
   return out;
 }
 
-// ── render ──
-// ── Spike, opened ──
-// A step and a sigmoid on the same axes (either can be left out): the step solid, the sigmoid dashed in the backward colour.
 function spikeGlyph(x, y, w, h, step, sig) {
   return (sig ? `<path class="sv-sig" d="M${x},${y + h} C${x + w * .42},${y + h} ${x + w * .58},${y} ${x + w},${y}"/>` : '')
     + (step ? `<path class="sv-step" d="M${x},${y + h} H${x + w / 2} V${y} H${x + w}"/>` : '');
@@ -8623,7 +8846,8 @@ svg.addEventListener('pointermove', e => {
   if (d.kind === 'pan') { S.view.x = d.vx + e.clientX - d.sx; S.view.y = d.vy + e.clientY - d.sy; if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.moved = true; $('#vp').setAttribute('transform', `translate(${S.view.x},${S.view.y}) scale(${S.view.k})`); }
   else if (d.kind === 'move') {
     const dx = pt[0] - d.start[0], dy = pt[1] - d.start[1];
-    if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) <= 2) return;
+    d.moved = true;
     for (const [id, [x, y]] of d.orig) { const n = byId(id); if (n) { n.x = Math.round((x + dx) / 2) * 2; n.y = Math.round((y + dy) / 2) * 2; } }
     // moving several nodes together carries a split Delay's second tab along; moving the Delay alone doesn't
     if (d.orig.size > 1) { if (!d.tabs) d.tabs = new Map([...d.orig.keys()].map(byId).filter(splitOf).map(n => [n, [n.params.split.x, n.params.split.y]]));
@@ -8634,7 +8858,8 @@ svg.addEventListener('pointermove', e => {
     if (d.moved) { d.n.params.tie_x = Math.round((d.lane0 + dx) / 2) * 2; render(); }
   } else if (d.kind === 'splitmove') {
     const dx = pt[0] - d.start[0], dy = pt[1] - d.start[1];
-    if (Math.abs(dx) + Math.abs(dy) > 2) d.moved = true;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) <= 2) return;
+    d.moved = true;
     const sp = splitOf(d.n); if (sp) { sp.x = Math.round((d.orig[0] + dx) / 2) * 2; sp.y = Math.round((d.orig[1] + dy) / 2) * 2; }
     render();
   } else if (d.kind === 'edge') {

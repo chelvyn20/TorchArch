@@ -1,4 +1,4 @@
-# TorchArch V1.4
+# TorchArch V1.5
 
 TorchArch is a lightweight, browser-based architecture design environment for exploring and editing PyTorch networks visually.
 
@@ -31,6 +31,12 @@ Deeply expanded diagrams can be dense. Prefer the collapsed overview and selecti
 ## Credits and license
 
 TorchArch's interface, hierarchy preview, compact presentation, and theme changes build upon Torch Canvas. The original Torch Canvas source and generic default model are credited to Jesse Roberts under MIT. TorchArch modifications are copyright (c) 2026 Chelvyn Christson Immanuel. See [LICENSE](LICENSE) for both notices and the complete permission terms.
+
+## V1.5 additions
+
+- Auto-layout and connector routing use deterministic orthogonal routes, straight arrowhead approaches, and obstacle-aware spacing.
+- Selection without dragging preserves the settled connector geometry; incoming and outgoing visual port positions are separated when they conflict, without changing logical port identifiers.
+- Dense graphs can still contain crossings or overlapping parallel segments. The router is a bounded heuristic, not a guarantee of optimal layout.
 
 ## V1.4 additions
 

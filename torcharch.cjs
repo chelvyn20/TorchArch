@@ -3,7 +3,7 @@ const fs=require('node:fs'), path=require('node:path'), crypto=require('node:cry
 const hash=x=>crypto.createHash('sha256').update(x).digest('hex');
 const fileHash=p=>hash(fs.readFileSync(p));
 const root=__dirname;
-const ENGINE='01601ea2c18174afdc5fdae04d5b17f773c6e36f00a1f6612f3a88b0579489d6', UI='148dc939c75492a9d986de7d000cc6d5f49b979f3b4e844f527b946fa1822360';
+const ENGINE='1ece7b941ef5f4a178b0adcb73c47c3c46394e1ff3ef7eb567fbc4a1b03ca47a', UI='e8875c635548693f959f3a09e87b0855db44fcf37d2ca78bd50001e2736ec78f';
 if(fileHash(path.join(root,'core.cjs'))!==ENGINE) throw Error('Bundled graph engine checksum mismatch');
 const NN=require('./core.cjs');
 const API='torcharch-ai/1';
@@ -185,7 +185,7 @@ function main(){
    }
 
   const script='\n<script id="ta-ai-preview">(async()=>{const bytes=Uint8Array.from(atob("'+payload+'"),c=>c.charCodeAt(0));const graph=new TextDecoder().decode(bytes);const r=await window.torchCanvas.load(graph,{quiet:true});document.documentElement.dataset.torcharchAiPreview=r.ok?"loaded":"failed";if(r.ok){document.title="TorchArch Desktop AI";const focus=document.getElementById("taFocus");if(focus&&!document.body.classList.contains("ta-focus"))focus.click();document.getElementById("zFit").click();}})().catch(e=>{document.documentElement.dataset.torcharchAiPreview="failed";console.error(e)});</script>\n';
-  const sourceScript=sourcePayload?'\n<script id="ta-ai-source-bundle">(async()=>{const raw=Uint8Array.from(atob("'+sourcePayload+'"),c=>c.charCodeAt(0));const bundle=JSON.parse(new TextDecoder().decode(raw));window.TorchArchSourceNav.load(bundle);const until=Date.now()+12000;while(document.documentElement.dataset.torcharchAiPreview!=="loaded"&&Date.now()<until)await new Promise(r=>setTimeout(r,40));const f=document.getElementById("taFocus");if(f&&document.body.classList.contains("ta-focus"))f.click();document.getElementById("zFit").click();document.title="TorchArch 1.3 - Linked source";})().catch(e=>console.error("Linked source bundle:",e));</script>\n':'';
+  const sourceScript=sourcePayload?'\n<script id="ta-ai-source-bundle">(async()=>{const raw=Uint8Array.from(atob("'+sourcePayload+'"),c=>c.charCodeAt(0));const bundle=JSON.parse(new TextDecoder().decode(raw));window.TorchArchSourceNav.load(bundle);const until=Date.now()+12000;while(document.documentElement.dataset.torcharchAiPreview!=="loaded"&&Date.now()<until)await new Promise(r=>setTimeout(r,40));const f=document.getElementById("taFocus");if(f&&document.body.classList.contains("ta-focus"))f.click();document.getElementById("zFit").click();document.title="TorchArch V1.5 - Linked source";})().catch(e=>console.error("Linked source bundle:",e));</script>\n':'';
     result.output=output(opts.out,'.html',fs.readFileSync(ui,'utf8')+script+sourceScript);
     if(sourceMeta)result.linkedSources=sourceMeta;
   result.snapshotOf=f.sha256;result.note='Local embedded snapshot; editing does not change input file. Export a new version through the app or CLI.';
